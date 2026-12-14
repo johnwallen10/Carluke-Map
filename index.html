@@ -686,7 +686,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   #map{flex:1;min-height:0}
   #side{width:360px;border-left:1px solid var(--bd);overflow:auto;background:#fafcfa;display:flex;flex-direction:column}
   @media (max-width:800px){
-    header{padding:6px 8px} header h1{min-width:0;font-size:15px} header button{padding:6px 8px;min-height:36px} #btnMenu{display:none}
+    header{padding:6px 8px} header h1{min-width:0;font-size:15px} header button{padding:6px 8px;min-height:36px} #btnMenu{display:none} header h1{font-size:14px}
     #main{flex-direction:column}
     #side{width:100%;border-left:0;border-top:1px solid var(--bd);height:42%;flex:none}
   }
@@ -733,6 +733,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <h1>Carluke Block Map</h1>
     <button id="btnLocate" title="Show my position">📍 Me</button>
     <button id="btnLayer" title="Switch satellite / street map">🛰 Layer</button>
+    <button id="btnVar" title="Show trees coloured by variety">🌳 Varieties</button>
     <button id="btnMenu">☰ Data</button>
   </header>
   <div id="main">
@@ -748,6 +749,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
           <button class="pri" id="btnPinHere">+ Pin at my location</button>
           <button id="btnPinTap">+ Pin by tapping map</button>
         </div>
+        <div id="varLegend" class="card" style="display:none"></div>
         <div class="filt" id="filters"></div>
         <div class="row" style="margin:6px 0">
           <label class="mut"><input type="checkbox" id="fOpen"> Open issues only</label>
@@ -1033,6 +1035,60 @@ function drawLots(){
     L.tooltip({permanent:true,direction:"center",className:"blocklabel",interactive:false}).setLatLng([c[0]-0.0018,c[1]]).setContent(`${l.name} · ${areaHa(l.polygon).toFixed(1)} ha`).addTo(lotLayer);
   }
 }
+
+/* ---------- Variety layer ---------- */
+// Row-by-row variety plan, copied from the logbook (settings.layout) on 15 Dec 2026.
+// Each row is "variety:dateIndex:trees|..."; row 1 is the most easterly row, tree 1 is at the north end.
+const VARIETY_LAYOUT = {"blocks":{"Block 4N":{"rows":["A38:0:42","A38:0:42","A38:0:42","A38:0:42","849:0:42","849:0:42","849:0:42","849:0:42","344:0:42","344:0:43","344:0:43","344:0:43","MCT1:0:43","MCT1:0:43","MCT1:0:43","MCT1:0:43","A38:0:43","A38:0:43","A38:0:44","A38:0:44","849:0:44","849:0:44","849:0:44","849:0:44","MCT1:0:44","MCT1:0:44","MCT1:0:44"]},"Block 4S":{"rows":["A38:0:44","A38:0:43","A38:0:43","A38:0:42","849:0:42","849:0:41","849:0:41","849:0:40","344:0:40","344:0:38","344:0:37","344:0:36","MCT1:0:36","MCT1:0:35","MCT1:0:35","MCT1:0:36","A38:0:37","A38:0:37","A38:0:38","A38:0:38","849:0:39","849:0:40","849:0:41","849:0:42","MCT1:0:43","MCT1:0:45","MCT1:0:46"]},"Block 6":{"rows":["849:1:26","849:1:26","849:1:26","849:1:26","344:1:46","344:1:46","344:1:46","344:1:46","MCT1:1:46","MCT1:1:46","MCT1:1:46","MCT1:1:46","A38:1:46","A38:1:46","A38:1:46","A38:1:46","849:1:46","849:1:46","849:1:46","849:1:46","344:1:46","344:1:46","344:1:46","344:1:46","MCT1:1:46","MCT1:1:46","MCT1:1:46","MCT1:1:46","A38:1:46","A38:1:46","A38:1:46","A38:1:46","849:1:46","849:0:36|849:1:10","849:0:46","849:1:46","344:1:46","344:1:46"]},"Block 7N":{"rows":["MCT1:1:48","MCT1:1:48","MCT1:1:48","MCT1:1:48","A38:1:48","A38:1:48","A38:1:48","A38:0:48","849:0:48","849:0:48","849:0:48","849:0:48","344:1:48","344:1:48","344:1:48","344:1:48","MCT1:1:48","MCT1:1:48","MCT1:1:48","MCT1:1:48","A38:0:48","A38:0:48","A38:0:48","A38:0:48","849:0:48","849:0:48"]},"Block 7S":{"rows":["MCT1:1:59","MCT1:1:58","MCT1:1:57","MCT1:1:57","A38:1:56","A38:1:55","A38:0:38|A38:1:16","A38:0:53","849:0:52","849:0:52","849:0:51","849:0:50","344:1:49","344:1:48","344:1:48","344:1:48","MCT1:1:49","MCT1:1:49","MCT1:1:49","MCT1:1:49","A38:0:49","A38:0:49","A38:0:49","A38:0:48","849:0:46","849:0:45"]}},"dates":["2024-12-01","2024-07-01"]};
+const VARIETY_BLOCKINFO = {"Block 4N":{"rowM":9,"treeM":3.5,"trees":1161,"vc":{"344":171,"849":344,"A38":342,"MCT1":304}},"Block 4S":{"rowM":9,"treeM":3.5,"trees":1075,"vc":{"344":151,"849":326,"A38":322,"MCT1":276}},"Block 6":{"rowM":9,"treeM":3.5,"trees":1668,"vc":{"344":460,"849":472,"A38":368,"MCT1":368}},"Block 7N":{"rowM":9,"treeM":3.5,"trees":1248,"vc":{"344":192,"849":288,"A38":384,"MCT1":384}},"Block 7S":{"rowM":9,"treeM":3.5,"trees":1329,"vc":{"344":193,"849":296,"A38":413,"MCT1":427}}};
+const ROW_BEAR = 9.4; // rows run about 9.4° east of north, parallel to the Lot 72 boundary (assumption, as in the logbook)
+const VCOL = ['#c0392b','#2e86c1','#d4ac0d','#7d3c98','#16a085','#e67e22','#5d6d7e','#e84393'];
+const VARS = [...new Set(Object.values(VARIETY_LAYOUT.blocks).flatMap(o=>o.rows.flatMap(r=>r.split("|").map(x=>x.split(":")[0]))))].filter(v=>v&&v!=="-").sort((a,b)=>a.localeCompare(b,"en",{numeric:true}));
+const vColour = v => VCOL[Math.max(0,VARS.indexOf(v)) % VCOL.length];
+const plantedText = d => { if(!d) return "date not given"; const [y,m]=d.split("-"); return ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m-1]+" "+y; };
+const varLayer = L.layerGroup();
+let varOn = false;
+function buildVarLayer(){
+  varLayer.clearLayers();
+  const a = ROW_BEAR*Math.PI/180, ca=Math.cos(a), sa=Math.sin(a);
+  for(const [name,o] of Object.entries(VARIETY_LAYOUT.blocks)){
+    const b = blocks.find(x=>x.name===name); if(!b||!b.polygon) continue;
+    const bi = VARIETY_BLOCKINFO[name]||{}, rowM = +b.rowSpacingM||bi.rowM||9, treeM = +b.treeSpacingM||bi.treeM||3.5;
+    const lat0=b.polygon[0][0], lng0=b.polygon[0][1], mLat=111320, mLng=111320*Math.cos(lat0*Math.PI/180);
+    const toUV = ([la,ln]) => { const x=(ln-lng0)*mLng, y=(la-lat0)*mLat; return [x*ca - y*sa, x*sa + y*ca]; }; // u east across rows, v north along rows
+    const toLL = (u,v) => { const x=u*ca+v*sa, y=-u*sa+v*ca; return [lat0+y/mLat, lng0+x/mLng]; };
+    const P = b.polygon.map(toUV), us=P.map(p=>p[0]), uMax=Math.max(...us), uMin=Math.min(...us);
+    const uE = uMax - Math.max(0,(uMax-uMin-o.rows.length*rowM)/2);
+    o.rows.forEach((rs,i)=>{
+      const uc = uE-(i+.5)*rowM, xs=[];
+      for(let k=0,j=P.length-1;k<P.length;j=k++){ const [u1,v1]=P[k],[u2,v2]=P[j]; if((u1>uc)!==(u2>uc)) xs.push(v1+(uc-u1)*(v2-v1)/(u2-u1)); }
+      if(!xs.length) return; const vTop=Math.max(...xs); let t=0;
+      for(const run of rs.split("|")){
+        const [v,d,n0]=run.split(":"), n=+n0||0;
+        if(v && v!=="-" && n){
+          const v1=vTop-t*treeM, v2=vTop-(t+n)*treeM, w=rowM*0.32;
+          const poly=[toLL(uc-w,v1),toLL(uc+w,v1),toLL(uc+w,v2),toLL(uc-w,v2)];
+          const first=t+1, planted=VARIETY_LAYOUT.dates[+d];
+          L.polygon(poly,{stroke:false,fillColor:vColour(v),fillOpacity:.85,interactive:true})
+           .on("click",e=>{ if(mode){ map.fire("click",{latlng:e.latlng}); return; } L.DomEvent.stop(e);
+              const q=toUV([e.latlng.lat,e.latlng.lng]); const tree=Math.min(first+n-1,Math.max(first,Math.floor((vTop-q[1])/treeM)+1));
+              L.popup().setLatLng(e.latlng).setContent(`<b>${esc(name)}, row ${i+1}, tree ~${tree}</b><br>${esc(v)}, planted ${plantedText(planted)}<br><span class="mut">This run: trees ${first}–${first+n-1} (${n} trees)</span>`).openOn(map); })
+           .addTo(varLayer);
+        }
+        t+=n;
+      }
+    });
+  }
+}
+function renderVarLegend(){
+  const el=document.getElementById("varLegend"); el.style.display = varOn?"":"none"; if(!varOn) return;
+  const tot={}; for(const o of Object.values(VARIETY_LAYOUT.blocks)) for(const r of o.rows) for(const x of r.split("|")){ const [v,,n]=x.split(":"); if(v&&v!=="-") tot[v]=(tot[v]||0)+(+n||0); }
+  const all=Object.values(tot).reduce((a,b)=>a+b,0);
+  el.innerHTML = `<h3>Varieties</h3><div class="filt">${VARS.map(v=>`<label><span class="dot" style="background:${vColour(v)}"></span> ${esc(v)} <span class="mut">${tot[v].toLocaleString("en-AU")} (${Math.round(tot[v]/all*100)}%)</span></label>`).join("")}</div>
+   <div class="mut">Tap a row to see its variety, planting date and approximate tree number. Row 1 is the most easterly row and tree 1 is at the north end. Rows are placed from the plan at ${VARIETY_BLOCKINFO["Block 6"]?.rowM||9} m × ${VARIETY_BLOCKINFO["Block 6"]?.treeM||3.5} m, so on the ground expect them to be out by a few metres.</div>`;
+}
+function setVarOn(on){ varOn=on; if(on){ buildVarLayer(); varLayer.addTo(map); pinLayer.remove(); pinLayer.addTo(map); } else map.removeLayer(varLayer);
+  document.getElementById("btnVar").style.background = on?"#ffffff55":""; renderVarLegend(); }
 function render(){
   blockLayer.clearLayers(); pinLayer.clearLayers();
   for(const b of blocks){
@@ -1047,6 +1103,7 @@ function render(){
     const m = L.marker([p.lat,p.lng],{icon:pinIcon(p)}).addTo(pinLayer);
     m.on("click",e=>{ if(mode){ map.fire("click",{latlng:e.latlng}); return; } openPin(p.id); });
   }
+  if(varOn) buildVarLayer();
   renderPinList(); renderBlockList();
 }
 function blockPopup(b,st){
@@ -1238,6 +1295,7 @@ document.getElementById("btnPinHere").onclick = async ()=>{
 };
 document.getElementById("btnPinTap").onclick = ()=>startPinPlace(null);
 document.getElementById("btnNewBlock").onclick = ()=>startBlockDraw(null);
+document.getElementById("btnVar").onclick = ()=>setVarOn(!varOn);
 document.getElementById("btnLayer").onclick = ()=>{ map.removeLayer(base); base = base===sat?osm:sat; base.addTo(map); };
 document.getElementById("btnMenu").onclick = ()=>showTab("data");
 document.getElementById("fOpen").onchange = render;
@@ -1345,6 +1403,18 @@ async function reload(){ blocks = await getAll("blocks"); pins = await getAll("p
       const hit = nbl.find(b=>b.polygon&&inPoly(p.lat,p.lng,b.polygon)); p.blockId = hit?hit.id:""; await put("pins",p);
     }
     await put("meta",{id:"splitNS",value:true});
+  }
+  // One-off: fill block details from the variety plan where they are still blank.
+  if(!(await getOne("meta","varPlan1"))){
+    for(const b of await getAll("blocks")){
+      const bi=VARIETY_BLOCKINFO[b.name], lay=VARIETY_LAYOUT.blocks[b.name]; if(!bi) continue;
+      if(!b.varieties) b.varieties=Object.keys(bi.vc).sort((x,y)=>x.localeCompare(y,"en",{numeric:true})).join(", ");
+      if(!b.rowSpacingM) b.rowSpacingM=bi.rowM; if(!b.treeSpacingM) b.treeSpacingM=bi.treeM;
+      if(!b.treeCount) b.treeCount=bi.trees; if(!b.rows && lay) b.rows=lay.rows.length;
+      if(!b.plantedYear) b.plantedYear=2024;
+      await put("blocks",b);
+    }
+    await put("meta",{id:"varPlan1",value:true});
   }
   const view = await getOne("meta","view");
   if(view) map.setView(view.value.c, view.value.z); else map.setView(DEFAULT_CENTRE, DEFAULT_ZOOM);
