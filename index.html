@@ -732,7 +732,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <body>
 <div id="app">
   <header>
-    <h1>Carluke Block Map</h1>
+    <h1>Carluke Block Map <span id="hdrVer" style="font-weight:400;font-size:11px;opacity:.8"></span></h1>
     <button id="btnLocate" title="Show my position">📍 Me</button>
     <button id="btnLayer" title="Switch satellite / street map">🛰 Layer</button>
     <button id="btnVar" title="Show trees coloured by variety">🌳 Varieties</button>
@@ -865,7 +865,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <script>
 "use strict";
 // Page version. When opened from the web, the page checks for a newer copy and reloads once, so phones don't keep an old cached version.
-const APP_VERSION = "2026-12-15b";
+const APP_VERSION = "2026-12-15c";
 (function(){ if(!/^https?:/.test(location.protocol)) return;
   fetch(location.pathname+"?nocache="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{
     const m=/APP_VERSION = "([^"]+)"/.exec(t);
@@ -1464,6 +1464,7 @@ async function reload(){ blocks = await getAll("blocks"); pins = await getAll("p
   const fitAll = ()=>{ const ls = lotLayer.getLayers().filter(x=>x instanceof L.Polygon); if(ls.length) map.fitBounds(L.featureGroup(ls).getBounds(),{padding:[20,20]}); };
   map.on("moveend",()=>put("meta",{id:"view",value:{c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()}}));
   document.getElementById("appVer").textContent = APP_VERSION;
+  document.getElementById("hdrVer").textContent = "v" + APP_VERSION.slice(5);
   drawLots(); renderFilters(); await reload(); if(!view) fitAll();
   window.addEventListener("keydown",e=>{ if(e.key==="Escape"&&mode) cancelMode(); });
 })();
