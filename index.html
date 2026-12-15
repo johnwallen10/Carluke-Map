@@ -1045,6 +1045,15 @@ const ROW_BEAR = 9.4; // rows run about 9.4° east of north, parallel to the Lot
 const VCOL = ['#c0392b','#2e86c1','#d4ac0d','#7d3c98','#16a085','#e67e22','#5d6d7e','#e84393'];
 const VARS = [...new Set(Object.values(VARIETY_LAYOUT.blocks).flatMap(o=>o.rows.flatMap(r=>r.split("|").map(x=>x.split(":")[0]))))].filter(v=>v&&v!=="-").sort((a,b)=>a.localeCompare(b,"en",{numeric:true}));
 const vColour = v => VCOL[Math.max(0,VARS.indexOf(v)) % VCOL.length];
+// Age in years and months from a planting date, worked out from today's date.
+const ageYM = d => { if(!d) return ""; const [y,m,dd]=d.split("-").map(Number), n=new Date();
+  let mo=(n.getFullYear()-y)*12+(n.getMonth()+1-m)-(n.getDate()<dd?1:0); if(mo<0) return "not yet planted";
+  const yy=Math.floor(mo/12); mo%=12; return `${yy} yr${yy===1?"":"s"} ${mo} mth${mo===1?"":"s"}`; };
+// Trees by planting date for a block, from the variety plan: [{date, n}]
+function plantings(name){ const o=VARIETY_LAYOUT.blocks[name]; if(!o) return []; const c={};
+  for(const r of o.rows) for(const x of r.split("|")){ const [v,d,n]=x.split(":"); if(v&&v!=="-") c[d]=(c[d]||0)+(+n||0); }
+  return Object.entries(c).map(([d,n])=>({date:VARIETY_LAYOUT.dates[+d],n})).sort((a,b)=>(a.date||"").localeCompare(b.date||"")); }
+const plantingHTML = name => plantings(name).map(p=>`${plantedText(p.date)}: <b>${ageYM(p.date)}</b> (${p.n.toLocaleString("en-AU")} trees)`).join("<br>");
 const plantedText = d => { if(!d) return "date not given"; const [y,m]=d.split("-"); return ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m-1]+" "+y; };
 const varLayer = L.layerGroup();
 let varOn = false;
@@ -1072,7 +1081,7 @@ function buildVarLayer(){
           L.polygon(poly,{stroke:false,fillColor:vColour(v),fillOpacity:.85,interactive:true})
            .on("click",e=>{ if(mode){ map.fire("click",{latlng:e.latlng}); return; } L.DomEvent.stop(e);
               const q=toUV([e.latlng.lat,e.latlng.lng]); const tree=Math.min(first+n-1,Math.max(first,Math.floor((vTop-q[1])/treeM)+1));
-              L.popup().setLatLng(e.latlng).setContent(`<b>${esc(name)}, row ${i+1}, tree ~${tree}</b><br>${esc(v)}, planted ${plantedText(planted)}<br><span class="mut">This run: trees ${first}–${first+n-1} (${n} trees)</span>`).openOn(map); })
+              L.popup().setLatLng(e.latlng).setContent(`<b>${esc(name)}, row ${i+1}, tree ~${tree}</b><br>${esc(v)}, planted ${plantedText(planted)}, <b>${ageYM(planted)}</b> old<br><span class="mut">This run: trees ${first}–${first+n-1} (${n} trees)</span>`).openOn(map); })
            .addTo(varLayer);
         }
         t+=n;
@@ -1085,6 +1094,7 @@ function renderVarLegend(){
   const tot={}; for(const o of Object.values(VARIETY_LAYOUT.blocks)) for(const r of o.rows) for(const x of r.split("|")){ const [v,,n]=x.split(":"); if(v&&v!=="-") tot[v]=(tot[v]||0)+(+n||0); }
   const all=Object.values(tot).reduce((a,b)=>a+b,0);
   el.innerHTML = `<h3>Varieties</h3><div class="filt">${VARS.map(v=>`<label><span class="dot" style="background:${vColour(v)}"></span> ${esc(v)} <span class="mut">${tot[v].toLocaleString("en-AU")} (${Math.round(tot[v]/all*100)}%)</span></label>`).join("")}</div>
+   <div style="margin:6px 0">${[...new Set(VARIETY_LAYOUT.dates)].filter(Boolean).sort().map(d=>`Planted ${plantedText(d)}: <b>${ageYM(d)}</b>`).join(" · ")}</div>
    <div class="mut">Tap a row to see its variety, planting date and approximate tree number. Row 1 is the most easterly row and tree 1 is at the north end. Rows are placed from the plan at ${VARIETY_BLOCKINFO["Block 6"]?.rowM||9} m × ${VARIETY_BLOCKINFO["Block 6"]?.treeM||3.5} m, so on the ground expect them to be out by a few metres.</div>`;
 }
 function setVarOn(on){ varOn=on; if(on){ buildVarLayer(); varLayer.addTo(map); pinLayer.remove(); pinLayer.addTo(map); } else map.removeLayer(varLayer);
@@ -1109,7 +1119,7 @@ function render(){
 function blockPopup(b,st){
   return `<b>${esc(b.name)}</b>${b.example?'<span class="example">Example</span>':""}<br>
    Varieties: ${esc(b.varieties||"–")}<br>
-   Planted: ${b.plantedYear||"–"}${st.age!==null?` (${st.age} yrs)`:""}<br>
+   ${plantings(b.name).length?`Tree age:<br>${plantingHTML(b.name)}`:`Planted: ${b.plantedYear||"–"}${st.age!==null?` (${st.age} yrs)`:""}`}<br>
    Spacing: ${b.rowSpacingM||"–"} m × ${b.treeSpacingM||"–"} m<br>
    Trees: ${b.treeCount||"–"} · Area: ${st.ha.toFixed(2)} ha<br>
    <button onclick="openBlock('${b.id}')" style="margin-top:6px">Edit block</button>`;
@@ -1139,7 +1149,7 @@ function renderBlockList(){
     const nOpen = pins.filter(p=>p.blockId===b.id&&p.status==="open").length;
     const d = document.createElement("div"); d.className="card"; d.style.cursor="pointer";
     d.innerHTML = `<h3>${esc(b.name)}${b.example?'<span class="example">Example</span>':""}</h3>
-      <div class="mut">${esc(b.varieties||"Varieties not set")} · ${b.plantedYear?`planted ${b.plantedYear} (${st.age} yrs)`:"age not set"}</div>
+      <div class="mut">${esc(b.varieties||"Varieties not set")}${plantings(b.name).length?"":" · "+(b.plantedYear?`planted ${b.plantedYear} (${st.age} yrs)`:"age not set")}</div>${plantings(b.name).length?`<div class="mut">${plantingHTML(b.name)}</div>`:""}
       <div class="mut">${b.rowSpacingM||"–"} m × ${b.treeSpacingM||"–"} m · ${b.treeCount||"–"} trees · ${st.ha.toFixed(2)} ha${nOpen?` · <b>${nOpen} open</b>`:""}</div>`;
     d.onclick = ()=>{ if(b.polygon&&b.polygon.length) map.fitBounds(L.polygon(b.polygon).getBounds(),{maxZoom:19}); openBlock(b.id); };
     el.appendChild(d);
@@ -1178,7 +1188,7 @@ function updateBlockCalc(){
   if(st.perHa) lines.push(`Planting density: 10,000 ÷ (${tmp.rowSpacingM} × ${tmp.treeSpacingM}) = <b>${Math.round(st.perHa)} trees/ha</b>`);
   if(st.est) lines.push(`Expected trees from area: ${st.ha.toFixed(2)} ha × ${Math.round(st.perHa)} = <b>~${st.est.toLocaleString("en-AU")}</b> (boundary drawn on imagery, so treat as a check only)`);
   if(st.actualPerHa) lines.push(`Recorded trees per mapped ha: <b>${Math.round(st.actualPerHa)}</b>`);
-  if(st.age!==null) lines.push(`Tree age: <b>${st.age} years</b>`);
+  if(plantings(tmp.name).length) lines.push(`Tree age by planting:<br>${plantingHTML(tmp.name)}`); else if(st.age!==null) lines.push(`Tree age: <b>${st.age} years</b>`);
   document.getElementById("blockCalc").innerHTML = lines.join("<br>");
 }
 dlgBlock.addEventListener("close", async ()=>{
