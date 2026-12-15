@@ -2,6 +2,7 @@
 <html lang="en-AU">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Carluke Orchard – Block Map</title>
 <style>/* Leaflet 1.9.4 (BSD-2) */
@@ -715,6 +716,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .grid label,.full{display:flex;flex-direction:column;font-size:13px;color:var(--mut);gap:3px}
   .grid input,.grid select,.full input,.full select,.full textarea{padding:8px;border:1px solid var(--bd);border-radius:8px;color:var(--tx);font-size:15px}
   .calc{background:var(--g2);border-radius:8px;padding:8px;font-size:13px}
+  .calc:empty{display:none}
   .thumbs{display:flex;gap:6px;flex-wrap:wrap}
   .thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--bd);cursor:pointer}
   .tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:10px;background:var(--g2);margin-right:4px}
@@ -794,6 +796,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
           </div>
         </div>
         <div class="card mut" id="storageInfo"></div>
+        <div class="mut" style="padding:4px">Map version <span id="appVer"></span></div>
       </div>
     </div>
   </div>
@@ -840,6 +843,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <div class="thumbs" id="pinThumbs"></div>
     <input type="file" id="pinPhoto" accept="image/*" capture="environment" multiple>
   </div>
+  <div class="calc" id="pinTree"></div>
   <div class="mut" id="pinCoords"></div>
   <div class="row">
     <button value="save" class="pri">Save</button>
@@ -860,6 +864,13 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
 <script>
 "use strict";
+// Page version. When opened from the web, the page checks for a newer copy and reloads once, so phones don't keep an old cached version.
+const APP_VERSION = "2026-12-15b";
+(function(){ if(!/^https?:/.test(location.protocol)) return;
+  fetch(location.pathname+"?nocache="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{
+    const m=/APP_VERSION = "([^"]+)"/.exec(t);
+    if(m && m[1]!==APP_VERSION && sessionStorage.getItem("reloadedFor")!==m[1]){ sessionStorage.setItem("reloadedFor",m[1]); location.reload(); }
+  }).catch(()=>{}); })();
 /* ---------- Settings ---------- */
 // Centre of the Carluke blocks (from KML). The map remembers where you last left it.
 const DEFAULT_CENTRE = [-29.4382, 153.2787];
@@ -1057,36 +1068,56 @@ const plantingHTML = name => plantings(name).map(p=>`${plantedText(p.date)}: <b>
 const plantedText = d => { if(!d) return "date not given"; const [y,m]=d.split("-"); return ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m-1]+" "+y; };
 const varLayer = L.layerGroup();
 let varOn = false;
+// Row geometry for each block in the plan: row centre lines and runs of trees, in a local metre grid.
+function blockGeom(name){
+  const o=VARIETY_LAYOUT.blocks[name], b=blocks.find(x=>x.name===name); if(!o||!b||!b.polygon) return null;
+  const a = ROW_BEAR*Math.PI/180, ca=Math.cos(a), sa=Math.sin(a);
+  const bi = VARIETY_BLOCKINFO[name]||{}, rowM = +b.rowSpacingM||bi.rowM||9, treeM = +b.treeSpacingM||bi.treeM||3.5;
+  const lat0=b.polygon[0][0], lng0=b.polygon[0][1], mLat=111320, mLng=111320*Math.cos(lat0*Math.PI/180);
+  const toUV = ([la,ln]) => { const x=(ln-lng0)*mLng, y=(la-lat0)*mLat; return [x*ca - y*sa, x*sa + y*ca]; }; // u east across rows, v north along rows
+  const toLL = (u,v) => { const x=u*ca+v*sa, y=-u*sa+v*ca; return [lat0+y/mLat, lng0+x/mLng]; };
+  const P = b.polygon.map(toUV), us=P.map(p=>p[0]), uMax=Math.max(...us), uMin=Math.min(...us);
+  const uE = uMax - Math.max(0,(uMax-uMin-o.rows.length*rowM)/2);
+  const rows = o.rows.map((rs,i)=>{
+    const uc = uE-(i+.5)*rowM, xs=[];
+    for(let k=0,j=P.length-1;k<P.length;j=k++){ const [u1,v1]=P[k],[u2,v2]=P[j]; if((u1>uc)!==(u2>uc)) xs.push(v1+(uc-u1)*(v2-v1)/(u2-u1)); }
+    if(!xs.length) return null; const vTop=Math.max(...xs); let t=0; const runs=[];
+    for(const run of rs.split("|")){ const [v,d,n0]=run.split(":"), n=+n0||0; if(v&&v!=="-"&&n) runs.push({v,first:t+1,n,planted:VARIETY_LAYOUT.dates[+d]}); t+=n; }
+    return {i,uc,vTop,runs};
+  });
+  return {name,rowM,treeM,toUV,toLL,rows};
+}
+// The planned tree nearest a point: block, row, tree number, variety, planting date. Null if not near a planted tree.
+function treeAt(lat,lng){
+  for(const name of Object.keys(VARIETY_LAYOUT.blocks)){
+    const g=blockGeom(name); if(!g) continue; const b=blocks.find(x=>x.name===name);
+    if(!inPoly(lat,lng,b.polygon)) continue;
+    const [u,v]=g.toUV([lat,lng]); let best=null;
+    for(const r of g.rows){ if(!r) continue; const du=Math.abs(u-r.uc); if(du>g.rowM*0.75) continue;
+      const tree=Math.floor((r.vTop-v)/g.treeM)+1;
+      for(const run of r.runs){ const tt=Math.min(run.first+run.n-1,Math.max(run.first,tree)); const dv=Math.abs((r.vTop-(tt-.5)*g.treeM)-v);
+        const dist=Math.hypot(du,dv); if(!best||dist<best.dist) best={dist,block:name,row:r.i+1,tree:tt,variety:run.v,planted:run.planted,run}; } }
+    if(best && best.dist<=g.rowM) return best;
+    return {block:name, none:true};
+  }
+  return null;
+}
+const treeText = t => t&&!t.none ? `<b>${esc(t.block)}, row ${t.row}, tree ~${t.tree}</b><br>${esc(t.variety)}, planted ${plantedText(t.planted)}<br>Tree age: <b>${ageYM(t.planted)}</b>` : "";
 function buildVarLayer(){
   varLayer.clearLayers();
-  const a = ROW_BEAR*Math.PI/180, ca=Math.cos(a), sa=Math.sin(a);
-  for(const [name,o] of Object.entries(VARIETY_LAYOUT.blocks)){
-    const b = blocks.find(x=>x.name===name); if(!b||!b.polygon) continue;
-    const bi = VARIETY_BLOCKINFO[name]||{}, rowM = +b.rowSpacingM||bi.rowM||9, treeM = +b.treeSpacingM||bi.treeM||3.5;
-    const lat0=b.polygon[0][0], lng0=b.polygon[0][1], mLat=111320, mLng=111320*Math.cos(lat0*Math.PI/180);
-    const toUV = ([la,ln]) => { const x=(ln-lng0)*mLng, y=(la-lat0)*mLat; return [x*ca - y*sa, x*sa + y*ca]; }; // u east across rows, v north along rows
-    const toLL = (u,v) => { const x=u*ca+v*sa, y=-u*sa+v*ca; return [lat0+y/mLat, lng0+x/mLng]; };
-    const P = b.polygon.map(toUV), us=P.map(p=>p[0]), uMax=Math.max(...us), uMin=Math.min(...us);
-    const uE = uMax - Math.max(0,(uMax-uMin-o.rows.length*rowM)/2);
-    o.rows.forEach((rs,i)=>{
-      const uc = uE-(i+.5)*rowM, xs=[];
-      for(let k=0,j=P.length-1;k<P.length;j=k++){ const [u1,v1]=P[k],[u2,v2]=P[j]; if((u1>uc)!==(u2>uc)) xs.push(v1+(uc-u1)*(v2-v1)/(u2-u1)); }
-      if(!xs.length) return; const vTop=Math.max(...xs); let t=0;
-      for(const run of rs.split("|")){
-        const [v,d,n0]=run.split(":"), n=+n0||0;
-        if(v && v!=="-" && n){
-          const v1=vTop-t*treeM, v2=vTop-(t+n)*treeM, w=rowM*0.32;
-          const poly=[toLL(uc-w,v1),toLL(uc+w,v1),toLL(uc+w,v2),toLL(uc-w,v2)];
-          const first=t+1, planted=VARIETY_LAYOUT.dates[+d];
-          L.polygon(poly,{stroke:false,fillColor:vColour(v),fillOpacity:.85,interactive:true})
-           .on("click",e=>{ if(mode){ map.fire("click",{latlng:e.latlng}); return; } L.DomEvent.stop(e);
-              const q=toUV([e.latlng.lat,e.latlng.lng]); const tree=Math.min(first+n-1,Math.max(first,Math.floor((vTop-q[1])/treeM)+1));
-              L.popup().setLatLng(e.latlng).setContent(`<b>${esc(name)}, row ${i+1}, tree ~${tree}</b><br>${esc(v)}, planted ${plantedText(planted)}, <b>${ageYM(planted)}</b> old<br><span class="mut">This run: trees ${first}–${first+n-1} (${n} trees)</span>`).openOn(map); })
-           .addTo(varLayer);
-        }
-        t+=n;
+  for(const name of Object.keys(VARIETY_LAYOUT.blocks)){
+    const g=blockGeom(name); if(!g) continue;
+    for(const r of g.rows){ if(!r) continue;
+      for(const run of r.runs){
+        const v1=r.vTop-(run.first-1)*g.treeM, v2=r.vTop-(run.first-1+run.n)*g.treeM, w=g.rowM*0.32;
+        const poly=[g.toLL(r.uc-w,v1),g.toLL(r.uc+w,v1),g.toLL(r.uc+w,v2),g.toLL(r.uc-w,v2)];
+        L.polygon(poly,{stroke:false,fillColor:vColour(run.v),fillOpacity:.85,interactive:true})
+         .on("click",e=>{ if(mode){ map.fire("click",{latlng:e.latlng}); return; } L.DomEvent.stop(e);
+            const t=treeAt(e.latlng.lat,e.latlng.lng);
+            L.popup().setLatLng(e.latlng).setContent(`${treeText(t)}<br><span class="mut">This run: trees ${run.first}–${run.first+run.n-1} (${run.n} trees)</span>`).openOn(map); })
+         .addTo(varLayer);
       }
-    });
+    }
   }
 }
 function renderVarLegend(){
@@ -1107,7 +1138,8 @@ function render(){
     const poly = L.polygon(b.polygon,{color:b.example?"#ffd400":"#ffffff",weight:2,fillColor:"#2f5d3a",fillOpacity:.18}).addTo(blockLayer);
     poly.bindTooltip(esc(b.name),{permanent:true,direction:"center",className:"blocklabel"});
     poly.on("click",e=>{ if(mode) return; L.DomEvent.stop(e);
-      L.popup().setLatLng(e.latlng).setContent(blockPopup(b,st)).openOn(map); });
+      const t=treeAt(e.latlng.lat,e.latlng.lng);
+      L.popup().setLatLng(e.latlng).setContent((t&&!t.none?treeText(t)+'<hr style="border:0;border-top:1px solid #ddd">':"")+blockPopup(b,st)).openOn(map); });
   }
   for(const p of visiblePins()){
     const m = L.marker([p.lat,p.lng],{icon:pinIcon(p)}).addTo(pinLayer);
@@ -1230,6 +1262,7 @@ function openPin(id, loc){
   document.getElementById("pinBlock").innerHTML = '<option value="">Outside blocks</option>'+blocks.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join("");
   setSubs(editingPin.type, editingPin.sub);
   for(const el of fPin.elements) if(el.name && el.name!=="sub") el.value = editingPin[el.name] ?? "";
+  { const t=treeAt(editingPin.lat,editingPin.lng); document.getElementById("pinTree").innerHTML = t&&!t.none ? "Nearest planned tree: "+treeText(t).replace(/<br>/g," · ") : ""; }
   document.getElementById("pinCoords").textContent = `Position: ${editingPin.lat.toFixed(6)}, ${editingPin.lng.toFixed(6)}${editingPin.accuracyM?` (GPS ±${Math.round(editingPin.accuracyM)} m)`:""}`;
   document.getElementById("btnDelPin").style.display = id?"":"none";
   document.getElementById("btnMovePin").style.display = id?"":"none";
@@ -1430,6 +1463,7 @@ async function reload(){ blocks = await getAll("blocks"); pins = await getAll("p
   if(view) map.setView(view.value.c, view.value.z); else map.setView(DEFAULT_CENTRE, DEFAULT_ZOOM);
   const fitAll = ()=>{ const ls = lotLayer.getLayers().filter(x=>x instanceof L.Polygon); if(ls.length) map.fitBounds(L.featureGroup(ls).getBounds(),{padding:[20,20]}); };
   map.on("moveend",()=>put("meta",{id:"view",value:{c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()}}));
+  document.getElementById("appVer").textContent = APP_VERSION;
   drawLots(); renderFilters(); await reload(); if(!view) fitAll();
   window.addEventListener("keydown",e=>{ if(e.key==="Escape"&&mode) cancelMode(); });
 })();
